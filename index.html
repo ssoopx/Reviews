@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>تقييم الخدمة</title>
 
-    <!-- خطوط ويب قريبة من طابع iOS على جميع الأجهزة -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -160,6 +159,19 @@
             box-shadow: 0 8px 18px rgba(37, 211, 102, 0.25);
         }
 
+        /* قفل التفاعل أثناء جلب بيانات CSV */
+        .is-loading .stars {
+            opacity: 0.55;
+            pointer-events: none;
+        }
+
+        .is-loading .btn,
+        .btn:disabled {
+            opacity: 0.45;
+            pointer-events: none;
+            cursor: not-allowed;
+        }
+
         #ratingSection {
             transition: opacity 0.3s ease, transform 0.3s var(--ease-smooth);
         }
@@ -197,7 +209,7 @@
 </head>
 <body>
 
-    <div class="card">
+    <div class="card is-loading" id="cardContainer">
         <div id="ratingSection">
             <h2 id="placeTitle">قيّم تجربتك معنا</h2>
             <p>رأيك يساعدنا على تحسين جودة الخدمة</p>
@@ -217,7 +229,7 @@
                 <textarea id="complaintText" placeholder="اكتب تفاصيل تجربتك هنا..."></textarea>
             </div>
 
-            <button class="btn" id="submitBtn" onclick="handleSubmit()">متابعة</button>
+            <button class="btn visible" id="submitBtn" onclick="handleSubmit()" disabled>متابعة</button>
         </div>
 
         <div id="thankYouMessage">
@@ -225,93 +237,120 @@
         </div>
     </div>
 
-       <script>
-        // 👇 هنا الصق رابط الـ CSV اللي أخذته من Google Sheets
-        const sheetCsvUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT1oO6yptZO2xzYb7jDd9WUwx7EEAj2tf9hWcowMtHC6MwYBMVaqQ1VvpASkRABKVTKgFOapigWRxbB/pub?gid=0&single=true&output=csv";
+    <script>
+        const sheetCsvUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT1oO6yptZO2xzYb7jDd9WUwx7EEAj2tf9hWcowMtHC6MwYBMVaqQ1VvpASkRABKVTKgFOapigWRxbB/pubhtml?gid=0&single=true";
 
         const defaultPlace = {
             name: "تقييم الخدمة",
             reviewLink: "https://www.google.com",
-            whatsapp: "9647XXXXXXXXX"
+            whatsapp: ""
         };
 
-        let currentPlace = defaultPlace;
+        let currentPlace = { ...defaultPlace };
+        let isLoaded = false;
+        let selectedRating = 0;
 
-        // دالة بسيطة تقرأ صفوف CSV وتدعم الفواصل داخل النصوص
-        function parseCSV(text) {
-            const rows = [];
-            let row = [], cell = "", inQuotes = false;
-            for (let i = 0; i < text.length; i++) {
-                const c = text[i];
-                if (c === '"' && text[i + 1] === '"') {
-                    cell += '"'; i++;
-                } else if (c === '"') {
-                    inQuotes = !inQuotes;
-                } else if (c === ',' && !inQuotes) {
-                    row.push(cell.trim()); cell = "";
-                } else if ((c === '\n' || c === '\r') && !inQuotes) {
-                    if (cell || row.length) { row.push(cell.trim()); rows.push(row); row = []; cell = ""; }
-                } else {
-                    cell += c;
-                }
-            }
-            if (cell || row.length) { row.push(cell.trim()); rows.push(row); }
-            return rows;
-        }
-
-        async function loadPlaceFromSheet() {
-            const params = new URLSearchParams(window.location.search);
-            const placeId = params.get("id");
-            if (!placeId) return applyPlace(defaultPlace);
-
-            try {
-                const res = await fetch(sheetCsvUrl);
-                const csvText = await res.text();
-                const rows = parseCSV(csvText);
-
-                // البحث عن المطعم المطابق للـ id (نتجاوز الصف الأول لأنه العناوين)
-                for (let i = 1; i < rows.length; i++) {
-                    const [id, name, reviewLink, whatsapp] = rows[i];
-                    if (id === placeId) {
-                        currentPlace = {
-                            name: name || defaultPlace.name,
-                            reviewLink: reviewLink || defaultPlace.reviewLink,
-                            whatsapp: whatsapp || defaultPlace.whatsapp
-                        };
-                        break;
-                    }
-                }
-            } catch (e) {
-                console.warn("تعذر تحميل الجدول، سيتم استخدام الإعداد الافتراضي", e);
-            }
-            applyPlace(currentPlace);
-        }
-
-        function applyPlace(place) {
-            document.getElementById("placeTitle").textContent = `قيّم تجربتك مع ${place.name}`;
-            document.title = `تقييم ${place.name}`;
-        }
-
-        loadPlaceFromSheet();
-
-        // --- نفس منطق النجوم والإرسال السابق ---
         const stars = document.querySelectorAll(".star");
         const submitBtn = document.getElementById("submitBtn");
         const feedbackBox = document.getElementById("feedbackBox");
         const ratingSection = document.getElementById("ratingSection");
         const thankYouMessage = document.getElementById("thankYouMessage");
-        let selectedRating = 0;
+        const cardContainer = document.getElementById("cardContainer");
+
+        function parseCSV(text) {
+            const rows = [];
+            let row = [];
+            let cell = "";
+            let inQuotes = false;
+
+            for (let i = 0; i < text.length; i++) {
+                const ch = text[i];
+                const next = text[i + 1];
+
+                if (ch === '"' && inQuotes && next === '"') {
+                    cell += '"';
+                    i++;
+                } else if (ch === '"') {
+                    inQuotes = !inQuotes;
+                } else if (ch === "," && !inQuotes) {
+                    row.push(cell);
+                    cell = "";
+                } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+                    if (ch === "\r" && next === "\n") i++;
+                    row.push(cell);
+                    if (row.some(v => v.trim() !== "")) rows.push(row);
+                    row = [];
+                    cell = "";
+                } else {
+                    cell += ch;
+                }
+            }
+            if (cell.length > 0 || row.length > 0) {
+                row.push(cell);
+                if (row.some(v => v.trim() !== "")) rows.push(row);
+            }
+            return rows;
+        }
+
+        function applyPlace(place) {
+            currentPlace = place;
+            document.getElementById("placeTitle").textContent = `قيّم تجربتك مع ${place.name}`;
+            document.title = `تقييم ${place.name}`;
+            isLoaded = true;
+            cardContainer.classList.remove("is-loading");
+            submitBtn.disabled = false;
+            if (!selectedRating) {
+                submitBtn.className = "btn";
+            }
+        }
+
+        async function loadPlaceFromSheet() {
+            const params = new URLSearchParams(window.location.search);
+            const placeId = (params.get("id") || "").trim();
+
+            if (!placeId || !sheetCsvUrl || sheetCsvUrl.startsWith("الصق رابط")) {
+                return applyPlace(defaultPlace);
+            }
+
+            try {
+                const res = await fetch(sheetCsvUrl, { cache: "no-store" });
+                const csvText = await res.text();
+                const rows = parseCSV(csvText);
+
+                for (let i = 1; i < rows.length; i++) {
+                    const id = (rows[i][0] || "").trim();
+                    const name = (rows[i][1] || "").trim();
+                    const reviewLink = (rows[i][2] || "").trim();
+                    const whatsapp = (rows[i][3] || "").replace(/[^\d]/g, "");
+
+                    if (id === placeId) {
+                        return applyPlace({
+                            name: name || defaultPlace.name,
+                            reviewLink: reviewLink || defaultPlace.reviewLink,
+                            whatsapp
+                        });
+                    }
+                }
+            } catch (e) {
+                console.warn("تعذر قراءة الجدول", e);
+            }
+
+            applyPlace(defaultPlace);
+        }
 
         stars.forEach(star => {
             star.addEventListener("mouseover", function() {
+                if (!isLoaded) return;
                 highlightStars(Number(this.dataset.value));
             });
 
             star.addEventListener("mouseout", function() {
+                if (!isLoaded) return;
                 highlightStars(selectedRating);
             });
 
             star.addEventListener("click", function() {
+                if (!isLoaded) return;
                 selectedRating = Number(this.dataset.value);
                 highlightStars(selectedRating);
                 updateUIForRating();
@@ -325,6 +364,7 @@
         }
 
         function updateUIForRating() {
+            submitBtn.disabled = false;
             submitBtn.classList.add("visible");
 
             if (selectedRating >= 4) {
@@ -339,7 +379,7 @@
         }
 
         function handleSubmit() {
-            if (!selectedRating) return;
+            if (!isLoaded || !selectedRating) return;
 
             if (selectedRating >= 4) {
                 window.location.href = currentPlace.reviewLink;
@@ -352,8 +392,10 @@
                 `عدد النجوم: ${selectedRating} من 5\n` +
                 `الملاحظة: ${note}`;
 
-            const waUrl = `https://wa.me/${currentPlace.whatsapp}?text=${encodeURIComponent(message)}`;
-            window.open(waUrl, "_blank", "noopener,noreferrer");
+            if (currentPlace.whatsapp) {
+                const waUrl = `https://wa.me/${currentPlace.whatsapp}?text=${encodeURIComponent(message)}`;
+                window.open(waUrl, "_blank", "noopener,noreferrer");
+            }
 
             ratingSection.classList.add("fade-out");
             setTimeout(() => {
@@ -362,8 +404,9 @@
                 requestAnimationFrame(() => thankYouMessage.classList.add("show"));
             }, 260);
         }
-    </script>
 
+        loadPlaceFromSheet();
+    </script>
 
 </body>
 </html>
